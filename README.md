@@ -1,84 +1,114 @@
 # opendeck-statetoggle
 
-Generic OpenDeck plugin that toggles between N states defined entirely in JSON
-settings — no recompile needed. Ships with a mic-mute example but works for any
-command-driven toggle.
+A generic [OpenDeck](https://github.com/ninjadev64/OpenDeck) / OpenAction plugin that maps N shell-command-driven states onto a single button. State resolution, icons, short-press and long-press actions are all configured in the Property Inspector — no recompile needed.
+
+## Features
+
+- **N-state toggle** — define as many states as you need; the button cycles forward on short press
+- **Custom icons** — per-state PNG paths (tilde-expanded), set at runtime via `set_image`
+- **Three watch modes** — Subscribe (stream a process), Poll (interval), or None
+- **Long press** — configurable threshold; short press runs `writeCommand`, long press runs `longPressCommand`
+- **Shell env expansion** — commands run through `sh -c`, so `$ENV_VARS` work
 
 ## Requirements
 
-- Rust toolchain (stable, edition 2024)
-- OpenDeck v2.x running on Linux
-- Whatever CLI tools your `readCommand`/`writeCommand` rely on (e.g. `pactl`)
+- OpenDeck v2.x on Linux
+- Rust toolchain (stable) — only needed if building from source
 
-## Build & Install
+## Install
+
+### Option A: prebuilt binary (recommended)
+
+Download the latest release archive from the [Releases](../../releases) page, extract, and run `install.sh`:
 
 ```sh
-cd /home/max/Projects/opendeck-statetoggle
+tar xf statetoggle-*.tar.gz
+cd statetoggle-*
+./install.sh
+```
+
+### Option B: build from source
+
+```sh
+git clone https://github.com/maxhefley/opendeck-statetoggle
+cd opendeck-statetoggle
 cargo build --release
 ./install.sh
 ```
 
-`install.sh` copies the release binary and plugin bundle to
-`~/.config/opendeck/plugins/`.
+`install.sh` copies the binary and plugin bundle to `~/.config/opendeck/plugins/`.
 
-## Settings schema
+Restart OpenDeck after installing.
 
-Configure each button via the Property Inspector. The JSON stored per-instance:
+## Settings reference
+
+Configure each button via the Property Inspector. All fields are stored as JSON per-instance:
 
 ```jsonc
 {
   "readCommand": "pactl get-source-mute @DEFAULT_SOURCE@",
-  "watch": { "type": "Subscribe", "command": "pactl subscribe", "triggers": ["source"] },
+  "watch": {
+    "type": "Subscribe",
+    "command": "pactl subscribe",
+    "triggers": ["source"]
+  },
+  "longPressMs": 500,
   "states": [
     {
       "matchValue": "Mute: no",
       "writeCommand": "pactl set-source-mute @DEFAULT_SOURCE@ 1",
+      "longPressCommand": "pactl set-source-mute @DEFAULT_SOURCE@ toggle",
       "iconPath": "~/.config/opendeck/icons/mic-on.png"
     },
     {
       "matchValue": "Mute: yes",
       "writeCommand": "pactl set-source-mute @DEFAULT_SOURCE@ 0",
+      "longPressCommand": null,
       "iconPath": "~/.config/opendeck/icons/mic-off.png"
     }
   ]
 }
 ```
 
-### Fields
+### Top-level fields
 
-| Field | Description |
-|-------|-------------|
-| `readCommand` | Shell command whose stdout is used to resolve the current state. Each state's `matchValue` is tested as a substring of this output. |
-| `watch` | How to detect external changes (see below). |
-| `states[i].matchValue` | Substring that, when present in `readCommand` output, identifies this state. |
-| `states[i].writeCommand` | **Shell command run when the key is pressed _while the button is in this state_.** For state 0 (unmuted), this should be the mute command; for state 1 (muted), the unmute command. |
-| `states[i].iconPath` | Optional `~`-expanded path to a PNG icon. Falls back to the manifest slot image. |
+| Field | Type | Description |
+|-------|------|-------------|
+| `readCommand` | string | Shell command whose stdout is checked against each state's `matchValue` (substring match). |
+| `watch` | object | How to detect external state changes (see below). |
+| `longPressMs` | number? | Duration in ms after which a held key triggers `longPressCommand` instead of `writeCommand`. Omit or set `0` to disable. |
+| `states` | array | Ordered list of state definitions (minimum 2). |
+
+### State fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `matchValue` | string | Substring that, when found in `readCommand` output, identifies this state. |
+| `writeCommand` | string | Shell command run on **short press** while in this state. |
+| `longPressCommand` | string? | Shell command run on **long press** while in this state. Omit or `null` to do nothing on long press. |
+| `iconPath` | string? | `~`-expanded path to a PNG. Falls back to the manifest slot image if omitted. |
 
 ### Watch modes
 
 | `type` | Extra fields | Behaviour |
 |--------|-------------|-----------|
-| `Subscribe` | `command`, `triggers` | Spawns `command`, rescans on any output line containing a trigger string. Restarts on exit. |
-| `Poll` | `intervalMs` | Re-reads `readCommand` on a fixed interval (minimum 100 ms). |
-| `None` | — | No background task; icon only updates on key press. |
+| `Subscribe` | `command`, `triggers[]` | Spawns `command`, re-reads state on any output line containing a trigger string. Restarts on exit. |
+| `Poll` | `intervalMs` | Re-reads `readCommand` on a fixed interval (min 100 ms). |
+| `None` | — | State only updates on key press. |
 
-## How it works
+## Examples
 
-- **`will_appear`** / **`did_receive_settings`**: registers the instance, spawns
-  (or replaces) its watch task, resolves `readCommand`, and pushes the matching
-  state + icon to the button. Whichever event fires first with valid settings
-  starts the watcher.
-- **`key_down`**: resolves the current state index via `readCommand`, then runs
-  **that state's `writeCommand`** — i.e. "what to do when you press the key
-  while in this state". State advancement is confirmed by the watch loop
-  re-reading after the write; if `watch` is `None`, the plugin re-reads after
-  100 ms and falls back to an optimistic push.
-- **`will_disappear`**: removes the instance and aborts its watch task.
-- Each action instance owns its own watch task keyed by instance UUID, so
-  multiple buttons with different configs all work correctly.
+The `examples/` directory contains ready-to-paste JSON settings for common use cases:
+
+- **`audioSinkToggle.json`** — cycle between two PipeWire/PulseAudio output sinks
+- **`micMute.json`** — toggle microphone mute with live icon updates
 
 ## Logging
 
 ```sh
 tail -f /tmp/statetoggle.log
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

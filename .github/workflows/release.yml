@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Package
+        run: |
+          VERSION=${GITHUB_REF_NAME}
+          DIST="statetoggle-${VERSION}-linux-x86_64"
+          mkdir -p "${DIST}"
+          cp -r sdPlugin "${DIST}/"
+          cp install.sh README.md LICENSE "${DIST}/"
+          mkdir -p "${DIST}/sdPlugin/bin"
+          cp target/release/statetoggle "${DIST}/sdPlugin/bin/statetoggle"
+          chmod +x "${DIST}/sdPlugin/bin/statetoggle"
+          tar czf "${DIST}.tar.gz" "${DIST}"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: statetoggle-*.tar.gz
+          generate_release_notes: true
