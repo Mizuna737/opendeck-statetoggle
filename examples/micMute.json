@@ -1,0 +1,20 @@
+{
+  "readCommand": "pactl get-source-mute @DEFAULT_SOURCE@",
+  "watch": {
+    "type": "Subscribe",
+    "command": "pactl subscribe",
+    "triggers": ["'change' on source"]
+  },
+  "states": [
+    {
+      "matchValue": "Mute: no",
+      "writeCommand": "pactl set-source-mute @DEFAULT_SOURCE@ 1",
+      "iconPath": "~/.config/opendeck/icons/micOn.png"
+    },
+    {
+      "matchValue": "Mute: yes",
+      "writeCommand": "pactl set-source-mute @DEFAULT_SOURCE@ 0",
+      "iconPath": "~/.config/opendeck/icons/micOff.png"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "Name": "State Toggle",
+  "Version": "0.1.0",
+  "Author": "Max Hefley",
+  "Description": "Generic state-toggle plugin: run shell commands, watch for changes, reflect state on the button.",
+  "Category": "System",
+  "Icon": "assets/pluginIcon",
+  "CodePathLin": "bin/statetoggle",
+  "OS": [
+    {
+      "Platform": "linux"
+    }
+  ],
+  "Actions": [
+    {
+      "Name": "Toggle State",
+      "UUID": "com.hef.statetoggle.toggle",
+      "Icon": "assets/pluginIcon",
+      "PropertyInspectorPath": "ui/propertyInspector.html",
+      "SupportedInMultiActions": false,
+      "States": [
+        { "Name": "State 0", "Image": "assets/state0", "TitleAlignment": "middle" },
+        { "Name": "State 1", "Image": "assets/state1", "TitleAlignment": "middle" },
+        { "Name": "State 2", "Image": "assets/state2", "TitleAlignment": "middle" },
+        { "Name": "State 3", "Image": "assets/state3", "TitleAlignment": "middle" },
+        { "Name": "State 4", "Image": "assets/state4", "TitleAlignment": "middle" },
+        { "Name": "State 5", "Image": "assets/state5", "TitleAlignment": "middle" },
+        { "Name": "State 6", "Image": "assets/state6", "TitleAlignment": "middle" },
+        { "Name": "State 7", "Image": "assets/state7", "TitleAlignment": "middle" }
+      ]
+    }
+  ]
+}

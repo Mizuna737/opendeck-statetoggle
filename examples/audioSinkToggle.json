@@ -1,0 +1,20 @@
+{
+  "readCommand": "pactl get-default-sink",
+  "watch": {
+    "type": "Subscribe",
+    "command": "pactl subscribe",
+    "triggers": ["Change on server", "'change' on sink"]
+  },
+  "states": [
+    {
+      "matchValue": "alsa_output.pci-0000_2d_00.4.analog-stereo",
+      "writeCommand": "pactl set-default-sink alsa_output.pci-0000_2d_00.4.analog-stereo",
+      "iconPath": null
+    },
+    {
+      "matchValue": "alsa_output.usb-Burr-Brown_from_TI_USB_Audio_CODEC-00.analog-stereo-output",
+      "writeCommand": "pactl set-default-sink alsa_output.usb-Burr-Brown_from_TI_USB_Audio_CODEC-00.analog-stereo-output",
+      "iconPath": null
+    }
+  ]
+}

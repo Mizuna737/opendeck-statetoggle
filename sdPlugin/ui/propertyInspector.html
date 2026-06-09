@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="sdpi.css" />
+  <style>
+    body { font-size: 11px; }
+    fieldset { border: 1px solid #444; border-radius: 3px; margin: 6px 0; padding: 4px 8px; }
+    legend { color: #aaa; font-size: 10px; padding: 0 4px; }
+    label { display: block; color: #ccc; margin: 3px 0 1px; }
+    input[type=text], input[type=number], select {
+      width: 100%; box-sizing: border-box; font-family: monospace; font-size: 11px;
+      background: #1e1e1e; color: #eee; border: 1px solid #555; border-radius: 2px;
+      padding: 2px 4px; margin-bottom: 2px;
+    }
+    .row { display: flex; gap: 4px; align-items: center; margin-bottom: 3px; }
+    .row input { flex: 1; margin-bottom: 0; }
+    .row .mono { font-family: monospace; }
+    button.sm {
+      font-size: 10px; padding: 1px 5px; background: #333; color: #ccc;
+      border: 1px solid #555; border-radius: 2px; cursor: pointer; white-space: nowrap;
+    }
+    button.sm:hover { background: #444; }
+    button.sm.danger { color: #e88; }
+    .hidden { display: none; }
+    .hint { color: #777; font-size: 10px; margin-top: 1px; }
+    hr { border: none; border-top: 1px solid #333; margin: 6px 0; }
+  </style>
+</head>
+<body>
+  <fieldset>
+    <legend>Read Command</legend>
+    <input type="text" id="readCommand" placeholder="e.g. pactl get-default-sink" />
+    <div class="hint">stdout is checked against each state's matchValue (substring match)</div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Watch</legend>
+    <label>Type</label>
+    <select id="watchType">
+      <option value="Subscribe">Subscribe (stream process stdout)</option>
+      <option value="Poll">Poll (interval)</option>
+      <option value="None">None (update only on key press)</option>
+    </select>
+
+    <div id="watchSubscribeFields">
+      <label>Command</label>
+      <input type="text" id="watchCommand" placeholder="e.g. pactl subscribe" />
+      <label>Triggers <span class="hint">(re-read state when any line contains this)</span></label>
+      <div id="triggerList"></div>
+      <button class="sm" onclick="addTrigger('')">+ add trigger</button>
+    </div>
+
+    <div id="watchPollFields" class="hidden">
+      <label>Interval (ms)</label>
+      <input type="number" id="pollIntervalMs" value="1000" min="100" step="100" />
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Long Press</legend>
+    <label>Threshold (ms) <span class="hint">(0 = disabled; ≥ this duration triggers longPressCommand)</span></label>
+    <input type="number" id="longPressMs" value="0" min="0" step="100" />
+  </fieldset>
+
+  <fieldset>
+    <legend>States <span class="hint">(ordered; button cycles forward on press)</span></legend>
+    <div id="stateList"></div>
+    <button class="sm" onclick="addState()">+ add state</button>
+  </fieldset>
+
+  <script>
+    let ws = null;
+    let ctx = null;
+
+    // ── WebSocket / OpenAction wiring ──────────────────────────────────────
+
+    function connectElgatoStreamDeckSocket(inPort, inPiUUID, inRegisterEvent, inInfo, inActionInfo) {
+      ws = new WebSocket("ws://localhost:" + inPort);
+      inActionInfo = JSON.parse(inActionInfo);
+      ctx = inActionInfo.context;
+
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ event: inRegisterEvent, uuid: inPiUUID }));
+      };
+
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.event === "didReceiveSettings") {
+          loadSettings(msg.payload.settings || {});
+        }
+      };
+
+      // Populate from initial actionInfo if settings already exist.
+      const initial = inActionInfo.payload && inActionInfo.payload.settings;
+      if (initial && Object.keys(initial).length) {
+        loadSettings(initial);
+      } else {
+        // Defaults: Subscribe watch, two empty states.
+        loadSettings({
+          readCommand: "",
+          watch: { type: "Subscribe", command: "", triggers: [""] },
+          states: [
+            { matchValue: "", writeCommand: "", iconPath: "" },
+            { matchValue: "", writeCommand: "", iconPath: "" },
+          ],
+        });
+      }
+    }
+
+    function sendSettings() {
+      if (!ws || ws.readyState !== WebSocket.OPEN || !ctx) return;
+      ws.send(JSON.stringify({
+        event: "setSettings",
+        context: ctx,
+        payload: collectSettings(),
+      }));
+    }
+
+    // ── Settings serialization ─────────────────────────────────────────────
+
+    function collectSettings() {
+      const watchType = document.getElementById("watchType").value;
+      let watch;
+      if (watchType === "Subscribe") {
+        watch = {
+          type: "Subscribe",
+          command: document.getElementById("watchCommand").value,
+          triggers: Array.from(document.querySelectorAll(".trigger-input"))
+            .map(i => i.value)
+            .filter(v => v.trim() !== ""),
+        };
+        if (watch.triggers.length === 0) watch.triggers = [""];
+      } else if (watchType === "Poll") {
+        watch = {
+          type: "Poll",
+          intervalMs: parseInt(document.getElementById("pollIntervalMs").value, 10) || 1000,
+        };
+      } else {
+        watch = { type: "None" };
+      }
+
+      const states = Array.from(document.querySelectorAll(".state-row")).map(row => ({
+        matchValue: row.querySelector(".state-match").value,
+        writeCommand: row.querySelector(".state-write").value,
+        longPressCommand: row.querySelector(".state-longpress").value || null,
+        iconPath: row.querySelector(".state-icon").value || null,
+      }));
+
+      const longPressMs = parseInt(document.getElementById("longPressMs").value, 10) || 0;
+
+      return {
+        readCommand: document.getElementById("readCommand").value,
+        watch,
+        states,
+        ...(longPressMs > 0 ? { longPressMs } : {}),
+      };
+    }
+
+    function loadSettings(s) {
+      document.getElementById("readCommand").value = s.readCommand || "";
+
+      const watch = s.watch || { type: "None" };
+      document.getElementById("watchType").value = watch.type || "None";
+      document.getElementById("watchCommand").value = watch.command || "";
+      document.getElementById("pollIntervalMs").value = watch.intervalMs || 1000;
+      document.getElementById("longPressMs").value = s.longPressMs || 0;
+
+      // Render triggers.
+      const triggerList = document.getElementById("triggerList");
+      triggerList.innerHTML = "";
+      const triggers = (watch.triggers && watch.triggers.length) ? watch.triggers : [""];
+      triggers.forEach(t => addTrigger(t));
+
+      // Render states.
+      const stateList = document.getElementById("stateList");
+      stateList.innerHTML = "";
+      const states = (s.states && s.states.length >= 2) ? s.states : [
+        { matchValue: "", writeCommand: "", longPressCommand: "", iconPath: "" },
+        { matchValue: "", writeCommand: "", longPressCommand: "", iconPath: "" },
+      ];
+      states.forEach(st => addState(st));
+
+      updateWatchVisibility();
+    }
+
+    // ── Watch type visibility ──────────────────────────────────────────────
+
+    document.getElementById("watchType").addEventListener("change", () => {
+      updateWatchVisibility();
+      sendSettings();
+    });
+
+    function updateWatchVisibility() {
+      const t = document.getElementById("watchType").value;
+      document.getElementById("watchSubscribeFields").classList.toggle("hidden", t !== "Subscribe");
+      document.getElementById("watchPollFields").classList.toggle("hidden", t !== "Poll");
+    }
+
+    // ── Triggers ──────────────────────────────────────────────────────────
+
+    function addTrigger(value) {
+      const list = document.getElementById("triggerList");
+      const row = document.createElement("div");
+      row.className = "row";
+      row.innerHTML = `
+        <input type="text" class="trigger-input" value="${escHtml(value)}" placeholder="substring to match in output line" />
+        <button class="sm danger" onclick="removeTrigger(this)">×</button>
+      `;
+      row.querySelector(".trigger-input").addEventListener("input", sendSettings);
+      list.appendChild(row);
+    }
+
+    function removeTrigger(btn) {
+      const list = document.getElementById("triggerList");
+      if (list.children.length <= 1) return; // keep at least one
+      btn.closest(".row").remove();
+      sendSettings();
+    }
+
+    // ── States ────────────────────────────────────────────────────────────
+
+    function addState(st) {
+      st = st || { matchValue: "", writeCommand: "", longPressCommand: "", iconPath: "" };
+      const list = document.getElementById("stateList");
+      const idx = list.children.length;
+      const row = document.createElement("div");
+      row.className = "state-row";
+      row.style.cssText = "border:1px solid #333;border-radius:2px;padding:4px 6px;margin-bottom:4px;";
+      row.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <span class="hint">State ${idx}</span>
+          <span>
+            <button class="sm" onclick="moveState(this,-1)">↑</button>
+            <button class="sm" onclick="moveState(this,1)">↓</button>
+            <button class="sm danger" onclick="removeState(this)">×</button>
+          </span>
+        </div>
+        <label>matchValue <span class="hint">(substring in readCommand output)</span></label>
+        <input type="text" class="state-match" value="${escHtml(st.matchValue || '')}" placeholder="e.g. Mute: yes" />
+        <label>writeCommand <span class="hint">(run on short press while in this state)</span></label>
+        <input type="text" class="state-write mono" value="${escHtml(st.writeCommand || '')}" placeholder="e.g. pactl set-source-mute @DEFAULT_SOURCE@ 1" />
+        <label>longPressCommand <span class="hint">(optional; run on long press while in this state)</span></label>
+        <input type="text" class="state-longpress mono" value="${escHtml(st.longPressCommand || '')}" placeholder="(optional)" />
+        <label>iconPath <span class="hint">(absolute path to PNG, ~ supported, optional)</span></label>
+        <input type="text" class="state-icon" value="${escHtml(st.iconPath || '')}" placeholder="e.g. ~/.config/opendeck/icons/micOn.png" />
+      `;
+      row.querySelectorAll("input").forEach(i => i.addEventListener("input", sendSettings));
+      list.appendChild(row);
+      renumberStates();
+    }
+
+    function removeState(btn) {
+      const list = document.getElementById("stateList");
+      if (list.children.length <= 2) return; // minimum 2
+      btn.closest(".state-row").remove();
+      renumberStates();
+      sendSettings();
+    }
+
+    function moveState(btn, dir) {
+      const row = btn.closest(".state-row");
+      const list = document.getElementById("stateList");
+      const rows = Array.from(list.children);
+      const i = rows.indexOf(row);
+      const j = i + dir;
+      if (j < 0 || j >= rows.length) return;
+      if (dir === -1) list.insertBefore(row, rows[j]);
+      else list.insertBefore(rows[j], row);
+      renumberStates();
+      sendSettings();
+    }
+
+    function renumberStates() {
+      document.querySelectorAll(".state-row").forEach((row, i) => {
+        const label = row.querySelector(".hint");
+        if (label) label.textContent = `State ${i}`;
+      });
+    }
+
+    // ── Utility ───────────────────────────────────────────────────────────
+
+    function escHtml(s) {
+      return String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+    }
+
+    // Wire up top-level inputs.
+    document.getElementById("readCommand").addEventListener("input", sendSettings);
+    document.getElementById("watchCommand").addEventListener("input", sendSettings);
+    document.getElementById("pollIntervalMs").addEventListener("input", sendSettings);
+    document.getElementById("longPressMs").addEventListener("input", sendSettings);
+  </script>
+</body>
+</html>
